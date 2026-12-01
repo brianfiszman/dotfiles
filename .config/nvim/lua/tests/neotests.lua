@@ -88,10 +88,55 @@ function M.config()
     },
   }, neotest_ns)
 
+  local function run_test_file()
+    local path = vim.fn.expand("%:p")
+    local neotest = require("neotest")
+    if path == "" then
+      neotest.run.run()
+      return
+    end
+
+    local nio = require("nio")
+    nio.run(function()
+      local is_test_file = false
+      for _, adapter in ipairs(require("neotest.config").adapters) do
+        if adapter.is_test_file and adapter.is_test_file(path) then
+          is_test_file = true
+          break
+        end
+      end
+
+      if not is_test_file then
+        neotest.run.run(path)
+        return
+      end
+
+      -- Neotest's file mapping asks for the current tree immediately. With
+      -- discovery disabled, BufAdd/DirChanged publish positions asynchronously,
+      -- so the first lookup can race that work and return "No tests found".
+      -- Use the same tree resolver as run.run, yielding to Nio until it is ready.
+      local deadline = vim.uv.hrtime() + 10 * 1e9
+      while not neotest.run.get_tree_from_args(path, false) do
+        if vim.uv.hrtime() >= deadline then
+          vim.notify(
+            ("Timed out waiting for Neotest discovery: %s"):format(path),
+            vim.log.levels.WARN,
+            { title = "Neotest" }
+          )
+          return
+        end
+        nio.sleep(50)
+      end
+
+      neotest.run.run(path)
+    end)
+  end
+  M.run_test_file = run_test_file
+
   wk.register {
     ["<leader>tt"] = { "<cmd>lua require'neotest'.run.run()<cr>", "Test Nearest" },
     ["<leader>tw"] = { "<cmd>lua require('neotest').run.run({ jestCommand = 'jest --watch ' })<cr>", "Test Watch" },
-    ["<leader>tf"] = { "<cmd>lua require('neotest').run.run(vim.fn.expand('%'))<cr>", "Test File" },
+    ["<leader>tf"] = { "<cmd>lua require('tests.neotests').run_test_file()<cr>", "Test File" },
     -- Debug Test is the explicit exception that loads the lazy DAP stack.
     ["<leader>td"] = { "<cmd>lua require('lazy').load({ plugins = { 'mason-nvim-dap.nvim' } }); require('neotest').run.run({strategy = 'dap'})<cr>", "Debug Test" },
     ["<leader>ts"] = { "<cmd>lua require('neotest').run.stop()<cr>", "Test Stop" },
