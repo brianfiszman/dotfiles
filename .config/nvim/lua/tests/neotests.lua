@@ -1,3 +1,35 @@
+-- Resolve Jest configuration with libuv only. The pinned neotest-jest
+-- default calls vim.fn.glob() from an async fast-event context (E5560).
+-- Keep the adapter's nearest-ancestor lookup and TypeScript preference.
+local function find_jest_config(path)
+  local uv = vim.uv
+  local resolved_path = uv.fs_realpath(path) or path
+  local path_stat = uv.fs_stat(resolved_path)
+  local directory = path_stat and path_stat.type == "directory"
+      and resolved_path
+    or vim.fs.dirname(resolved_path)
+
+  while directory do
+    local ts_config = vim.fs.joinpath(directory, "jest.config.ts")
+    local js_config = vim.fs.joinpath(directory, "jest.config.js")
+    local ts_stat = uv.fs_stat(ts_config)
+    local js_stat = uv.fs_stat(js_config)
+
+    if ts_stat and ts_stat.type == "file" then
+      return ts_config
+    end
+    if js_stat and js_stat.type == "file" then
+      return js_config
+    end
+
+    local parent = vim.fs.dirname(directory)
+    if not parent or parent == directory then
+      break
+    end
+    directory = parent
+  end
+end
+
 local M = {
   "nvim-neotest/neotest",
   lazy = true,
@@ -31,7 +63,6 @@ local M = {
     },
     "nvim-neotest/neotest-vim-test",
     -- language specific tests
-    "marilari88/neotest-vitest",
     "nvim-neotest/neotest-python",
     "nvim-neotest/neotest-plenary",
     "nvim-neotest/neotest-jest",
@@ -39,7 +70,6 @@ local M = {
     "adrigzr/neotest-mocha",
     "rouge8/neotest-rust",
     "lawrence-laz/neotest-zig",
-    "rcasia/neotest-bash",
     "antoinemadec/FixCursorHold.nvim",
     "nvim-lua/plenary.nvim",
   },
@@ -58,10 +88,55 @@ function M.config()
     },
   }, neotest_ns)
 
+  local function run_test_file()
+    local path = vim.fn.expand("%:p")
+    local neotest = require("neotest")
+    if path == "" then
+      neotest.run.run()
+      return
+    end
+
+    local nio = require("nio")
+    nio.run(function()
+      local is_test_file = false
+      for _, adapter in ipairs(require("neotest.config").adapters) do
+        if adapter.is_test_file and adapter.is_test_file(path) then
+          is_test_file = true
+          break
+        end
+      end
+
+      if not is_test_file then
+        neotest.run.run(path)
+        return
+      end
+
+      -- Neotest's file mapping asks for the current tree immediately. With
+      -- discovery disabled, BufAdd/DirChanged publish positions asynchronously,
+      -- so the first lookup can race that work and return "No tests found".
+      -- Use the same tree resolver as run.run, yielding to Nio until it is ready.
+      local deadline = vim.uv.hrtime() + 10 * 1e9
+      while not neotest.run.get_tree_from_args(path, false) do
+        if vim.uv.hrtime() >= deadline then
+          vim.notify(
+            ("Timed out waiting for Neotest discovery: %s"):format(path),
+            vim.log.levels.WARN,
+            { title = "Neotest" }
+          )
+          return
+        end
+        nio.sleep(50)
+      end
+
+      neotest.run.run(path)
+    end)
+  end
+  M.run_test_file = run_test_file
+
   wk.register {
     ["<leader>tt"] = { "<cmd>lua require'neotest'.run.run()<cr>", "Test Nearest" },
     ["<leader>tw"] = { "<cmd>lua require('neotest').run.run({ jestCommand = 'jest --watch ' })<cr>", "Test Watch" },
-    ["<leader>tf"] = { "<cmd>lua require('neotest').run.run(vim.fn.expand('%'))<cr>", "Test File" },
+    ["<leader>tf"] = { "<cmd>lua require('tests.neotests').run_test_file()<cr>", "Test File" },
     -- Debug Test is the explicit exception that loads the lazy DAP stack.
     ["<leader>td"] = { "<cmd>lua require('lazy').load({ plugins = { 'mason-nvim-dap.nvim' } }); require('neotest').run.run({strategy = 'dap'})<cr>", "Debug Test" },
     ["<leader>ts"] = { "<cmd>lua require('neotest').run.stop()<cr>", "Test Stop" },
@@ -105,20 +180,16 @@ function M.config()
       require "neotest-python" {
         dap = { justMyCode = false },
       },
-      require "neotest-vitest",
       require "neotest-plenary",
       require "neotest-zig",
       require "neotest-go",
-      require('neotest-mocha')({
-        command = "yarn test:neovim",
-        env = { CI = true },
-        cwd = function() return vim.fn.getcwd() end,
-      }),
-      require('neotest-jest')({
-        jestCommand = "yarn test --silent",
-        jestConfigFile = "scripts/vscode-mocharc.yml",
-        env = { CI = true },
-        cwd = function() return vim.fn.getcwd() end,
+      -- Each adapter discovers its runner and configuration in the workspace.
+      -- Neotest is used across unrelated projects; do not hard-code this repo's
+      -- yarn scripts or a non-existent config file.
+      require("neotest-mocha")({}),
+      require("neotest-jest")({
+        -- The upstream default uses vim.fn.glob() in build_spec's fast event.
+        jestConfigFile = find_jest_config,
       }),
     },
   }
