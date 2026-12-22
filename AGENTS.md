@@ -172,6 +172,10 @@ default. Exact pins are for reproducibility, not for preserving obsolete APIs.
   diagnosing, or reporting GitHub Actions workflows and check results.
 - Follow `.agents/skills/scrum-team/SKILL.md` when planning or executing sprint
   work, running ceremonies, or applying QA/reviewer quality gates.
+- Follow `.agents/skills/team-orchestration/SKILL.md` when splitting repository
+  work across Orca agents, defining task ownership, or coordinating evidence
+  handoffs. It complements Scrum role gates and delegates Orca command mechanics
+  to the installed Orca CLI/orchestration guides.
 - Follow `.agents/skills/diagnostic-experiments/SKILL.md` when a failure is not
   understood and you are about to instrument, probe, or try another fix.
 - Follow `.agents/skills/neovim-headless-testing/SKILL.md` when writing or
