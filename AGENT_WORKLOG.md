@@ -3,7 +3,7 @@
 This file is a pointer, not the log itself. Logs rotate by month so no single
 file becomes an unscannable transcript.
 
-- **Current month:** [`docs/agent-log/2026-11.md`](docs/agent-log/2026-11.md)
+- **Current month:** [`docs/agent-log/2026-12.md`](docs/agent-log/2026-12.md)
 - **All monthly files:** [`docs/agent-log/`](docs/agent-log/)
 
 Append concise entries to the current monthly file for meaningful discoveries,
